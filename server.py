@@ -48,6 +48,8 @@ class State:
         self.helpers = {}
         self.bars = {}
         self.started_at = None
+        # The last wave spawned.
+        self.wave = 0
 
     def lanes_of(self, player):
         """How many lanes a player defends."""
@@ -139,11 +141,17 @@ def started(ev):
     for lane in state.lanes:
         if game.lanes[lane].kind == "bot":
             game.bot(lane).areas = bot_areas(lane)
-        game.tell(lane, "started", None)
+        game.tell(lane, "hide", hidden_parts())
     for lane in set(state.extra.values()):
         supply_lanes(game.player(lane), state.lanes_of(lane))
     tell_bars(game)
     game.every(1000, lambda: second(game))
+
+
+def hidden_parts():
+    """The game's HUD parts out of place in the mode: its Fight and Build announcements, and in
+    Survival the king no one plays for."""
+    return ["announcements"] + (["east_king"] if state.kind == "survival" else [])
 
 
 def supply_lanes(player, lanes):
@@ -160,7 +168,10 @@ def supply_lanes(player, lanes):
 def wave_started(ev):
     if state.started_at is None:
         state.started_at = ev.game.tick
+    state.wave = ev.wave
     for lane in state.lanes:
+        # Again for a player who joined the game late.
+        ev.game.tell(lane, "hide", hidden_parts())
         ev.game.tell(lane, "wave", ev.wave)
 
 
@@ -252,7 +263,7 @@ def lane_top(game, lane):
 @modes.on("game.ended")
 def ended(ev):
     if state.kind == "survival" and state.started_at is not None:
-        text = held_text(ev.game.tick - state.started_at)
+        text = held_text(state.wave, ev.game.tick - state.started_at)
         for lane in state.lanes:
             ev.game.tell(lane, "held", text)
 

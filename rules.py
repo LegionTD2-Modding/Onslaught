@@ -171,10 +171,10 @@ def barrier_bar(life, max_life, is_open):
     return share, f"{shown} / {math.ceil(max_life)}"
 
 
-def held_text(ms):
-    """How long a Survival game was held, for its end screen."""
+def held_text(wave, ms):
+    """The wave a Survival game reached and how long it was held, for its end screen."""
     seconds = int(ms // 1000)
-    return f"{seconds // 60}:{seconds % 60:02d}"
+    return f"WAVE {wave}\n{seconds // 60}:{seconds % 60:02d}"
 
 
 def bot_king_upgrade(offers, bought, barrier_share, king_share):
