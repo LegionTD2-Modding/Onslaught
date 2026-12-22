@@ -6,21 +6,43 @@ OPTIONS = (
     ("game", "versus", {"choices": ["versus", "survival"], "label": "Game",
                         "help": "Versus: the last king standing wins. Survival: hold as long as you can."}),
     ("map", "2v2", {"choices": ["2v2", "4v4"], "label": "Map"}),
-    ("wave_seconds", 30, {"min": 5, "max": 300, "label": "Wave every", "subtitle": "In seconds"}),
-    ("cooldown_seconds", 10, {"min": 0, "max": 120, "label": "Cooldown",
-                              "subtitle": "Seconds per tier, while the line is on the field"}),
-    ("barrier_life", 500, {"min": 1, "max": 100000, "label": "Barrier health", "active_if": {"map": "2v2"}}),
-    ("upgrade_share", 20, {"min": 0, "max": 100, "label": "Barrier per king upgrade",
-                           "subtitle": "Percent of its starting health", "active_if": {"map": "2v2"}}),
     ("survival_mercs", "attack", {"choices": ["attack", "fight"], "label": "Mercenaries",
                                   "help": "Attack: your mercenaries come down your lane. "
                                           "Fight: they leave your king and fight the waves for you.",
                                   "active_if": {"game": "survival"}}),
+    ("economy", "1", {"choices": {"1": "x1", "2": "x2", "3": "x3", "4": "x4"}, "label": "Economy",
+                      "subtitle": "Workers per purchase and gold per kill",
+                      "help": "At x3, each worker you buy counts as three, and each kill pays three times its "
+                              "gold. It applies to every player and bot."}),
+    ("wave_seconds", 30, {"group": "Pace", "min": 5, "max": 300, "step": 5, "unit": "s", "label": "Time between waves"}),
+    ("cooldown_seconds", 10, {"min": 0, "max": 120, "unit": "s", "label": "Unit cooldown", "subtitle": "Per tier of the unit placed",
+                              "help": "After you place a unit, its line cools down before you can place it again. "
+                                      "The cooldown ends early when none of the line is left on the field."}),
+    ("lanes_each", 1, {"group": "Lanes", "min": 1, "max": 4, "max_if": {"map": {"2v2": 2}}, "label": "Lanes per player",
+                       "help": "Each player defends this many lanes, while their side has enough lanes for "
+                               "everyone. Starting gold, income, workers, mythium and supply are multiplied by "
+                               "the number of lanes, and cooldowns are divided by it."}),
+    ("build_anywhere", False, {"label": "Build on your whole side",
+                               "help": "Players can place fighters in every lane of their side, and in every "
+                                       "corridor or middle."}),
+    ("barrier_life", 500, {"group": "Barrier", "min": 1, "max": 100000, "step": 50, "label": "Starting health",
+                           "active_if": {"map": "2v2"}}),
+    ("upgrade_share", 20, {"min": 0, "max": 100, "step": 5, "unit": "%", "label": "Health per king upgrade",
+                           "subtitle": "Share of the starting health", "active_if": {"map": "2v2"}}),
 )
+
+# What each unit spell costs, in gold.
+HEALTH_GOLD = 50
+MANA_GOLD = 25
 
 SIDES = ("west", "east")
 LANES_BY_MAP = {"2v2": {"west": (1, 2), "east": (5, 6)},
           "4v4": {"west": (1, 2, 3, 4), "east": (5, 6, 7, 8)}}
+
+# The corridor's build area, in map units: from the barrier (below the corridor top) down toward the
+# king, on the lanes' squares (their z edges end in .5).
+GATE_ROW = 1.5
+CORRIDOR_DEPTH = 11.0
 
 # The mythium a bot keeps before it sends a mercenary.
 BOT_SEND_MYTHIUM = 60
@@ -48,34 +70,69 @@ def partner_of(lane):
     return lane + 1 if lane % 2 == 1 else lane - 1
 
 
+def lanes_per_player(lanes, humans, taken, wanted):
+    """How many lanes each player of a side defends: up to `wanted`, the same for all of them. `lanes`
+    is the side's number of lanes, `humans` its players and `taken` its seated players and bots."""
+    return 1 if humans == 0 else 1 + min(wanted - 1, (lanes - taken) // humans)
+
+
+def extra_lanes(lanes, humans, taken, wanted):
+    """The lanes a side's players defend on top of their own, each with its player's lane: the ones
+    after it."""
+    count = lanes_per_player(len(lanes), len(humans), taken, wanted)
+    return {lane + i: lane for lane in humans for i in range(1, count)}
+
+
+def spread(lanes, seats, wanted, is_bot):
+    """A side's seats with room for each player's extra lanes: the players first, then the bots. They
+    stay where they are when nobody gets an extra lane."""
+    humans = [seats[lane] for lane in sorted(seats) if not is_bot(seats[lane])]
+    bots = [seats[lane] for lane in sorted(seats) if is_bot(seats[lane])]
+    count = lanes_per_player(len(lanes), len(humans), len(seats), wanted)
+    if count == 1:
+        return seats
+    spaced = {lanes[i * count]: who for i, who in enumerate(humans)}
+    spaced.update(zip(lanes[len(humans) * count:], bots))
+    return spaced
+
+
 def seat_lanes(options, seated, solo, bot, is_bot):
     """The lanes the mode plays, from what the lobby asks for (lane to player or bot), or None when
     the lobby does not fit. Lobby bots become `bot()`. In Versus a player alone gets bots on every
     other lane. In Survival everyone plays the West side, in lane order, and the East side is
-    empty."""
-    seats = {lane: (bot() if is_bot(who) else who) for lane, who in seated.items()}
+    empty. The extra lanes of a player with several are left out (see `extra_lanes`)."""
     west, east = side_lanes(options["map"], "west"), side_lanes(options["map"], "east")
     if options["game"] == "survival":
-        if len(seats) > len(west):
+        if len(seated) > len(west):
             return None
-        return {lane: seats[old] for lane, old in zip(west, sorted(seats))}
-    if any(lane not in west + east for lane in seats):
-        return None
-    if solo:
-        for lane in west + east:
-            seats.setdefault(lane, bot())
+        sides = [(west, {lane: seated[old] for lane, old in zip(west, sorted(seated))})]
+    else:
+        if any(lane not in west + east for lane in seated):
+            return None
+        sides = [(lanes, {lane: who for lane, who in seated.items() if lane in lanes}) for lanes in (west, east)]
+    seats = {}
+    for lanes, side in sides:
+        side = spread(lanes, side, options["lanes_each"], is_bot)
+        seats.update((lane, bot() if is_bot(who) else who) for lane, who in side.items())
+        if solo and options["game"] == "versus":
+            humans = [lane for lane in side if not is_bot(side[lane])]
+            extra = extra_lanes(lanes, humans, len(side), options["lanes_each"])
+            seats.update((lane, bot()) for lane in lanes if lane not in side and lane not in extra)
     return seats
 
 
-def corridor_area(king, below_gate):
-    """The 2v2 corridor squares between a king's area and the squares below its gate, as
-    `(left, bottom, right, top)` from the two regions' corners."""
-    return (below_gate[0], king[3] - 0.5, below_gate[2], below_gate[1] - 1.0)
+def corridor_area(corridor_top):
+    """The 2v2 corridor's build area as `(left, bottom, right, top)`: between its railings,
+    CORRIDOR_DEPTH rows down from the barrier. `corridor_top` is a map region with `left`, `bottom`
+    and `right`."""
+    top = corridor_top.bottom - GATE_ROW
+    return (corridor_top.left, top - CORRIDOR_DEPTH, corridor_top.right, top)
 
 
-def cooldown_ms(base_seconds, tier):
-    """A line's cooldown: the base cooldown times the tier of the fighter placed."""
-    return int(base_seconds * tier * 1000)
+def cooldown_ms(base_seconds, tier, lanes=1):
+    """A line's cooldown: the base cooldown times the tier of the fighter placed, divided by the
+    lanes its player defends."""
+    return int(base_seconds * tier * 1000 / lanes)
 
 
 def lines_to_release(cooling, on_field):
@@ -115,9 +172,9 @@ def barrier_bar(life, max_life, is_open):
 
 
 def held_text(ms):
-    """The end screen line of a Survival game."""
+    """How long a Survival game was held, for its end screen."""
     seconds = int(ms // 1000)
-    return f"{seconds // 60}:{seconds % 60:02d} held"
+    return f"{seconds // 60}:{seconds % 60:02d}"
 
 
 def bot_king_upgrade(offers, bought, barrier_share, king_share):

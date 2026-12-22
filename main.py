@@ -4,8 +4,8 @@ it stands on the field. Each player builds in their lane and in the corridor (2v
 shared with their partner. On the 2v2 map a barrier holds each corridor, and king upgrades
 strengthen it.
 
-The server scope (server.py) runs the mode on the local server; the client scope (client.py) draws
-the barriers under the kings' health bars and the time held on the end screen."""
+The server scope (server.py) runs the mode on the local server; the client scope (client.py) shows
+the announcements, the barriers under the kings' health bars and the time held in place of Victory and Defeat."""
 from proleak import modes
 
 # Importing the two scopes registers their handlers.

@@ -3,11 +3,12 @@ ground, unit lines cool down while they stand on the field, the barriers follow 
 and the kings' regen heals the fighters and barriers whose ground is clear of attackers."""
 from proleak import modes
 
-from .rules import (SIDES, barrier_after_upgrade, barrier_bar, bot_king_upgrade, bot_sends, cooldown_ms,
-                    corridor_area, heal, held_text, lines_to_release, partner_of, sale_price, side_lanes,
-                    side_of)
+from .rules import (HEALTH_GOLD, MANA_GOLD, SIDES, barrier_after_upgrade, barrier_bar, bot_king_upgrade, bot_sends, cooldown_ms,
+                    corridor_area, extra_lanes, heal, held_text, lines_to_release, partner_of, sale_price,
+                    side_lanes, side_of)
 
-SEATED = ("human", "bot", "open")
+PLAYERS = ("human", "open")
+SEATED = PLAYERS + ("bot",)
 
 
 class State:
@@ -21,12 +22,24 @@ class State:
         self.cooldown = options["cooldown_seconds"]
         self.barrier_start = options["barrier_life"]
         self.upgrade_share = options["upgrade_share"]
+        self.economy = int(options["economy"])
         self.mercs = options["survival_mercs"]
         self.sides = ("west",) if self.kind == "survival" else SIDES
         self.lanes = [lane for side in self.sides for lane in side_lanes(self.map, side)
                       if game.lanes[lane].kind in SEATED]
+        # The lanes a player defends on top of their own, each with that player's lane.
+        self.extra = {}
+        for side in self.sides:
+            lanes = side_lanes(self.map, side)
+            taken = [lane for lane in lanes if lane in self.lanes]
+            players = [lane for lane in taken if game.lanes[lane].kind in PLAYERS]
+            self.extra.update(extra_lanes(lanes, players, len(taken), options["lanes_each"]))
+        self.anywhere = options["build_anywhere"]
+        self.areas = {}
+        # The area each pair of lanes shares, by the pair's first lane.
+        self.pairs = {}
         self.barriers = self.sides if self.map == "2v2" else ()
-        # The placed fighters' ids and their owners, to free a line when its last fighter dies.
+        # The placed fighters' ids and their owners, to free a line when its last fighter is gone.
         self.fighters = {}
         # Each bot's king upgrades bought, to take Regen and Attack in turn.
         self.bought = {}
@@ -35,6 +48,10 @@ class State:
         self.helpers = {}
         self.bars = {}
         self.started_at = None
+
+    def lanes_of(self, player):
+        """How many lanes a player defends."""
+        return 1 + sum(owner == player for owner in self.extra.values())
 
 
 state = None
@@ -45,30 +62,69 @@ def setup(game):
     state = State(game)
     game.waves.interval = game.options["wave_seconds"] * 1000
     game.combat.zones = True
+    game.notices.clears = lambda lane: False
     game.building.sell_value = lambda player, unit, default: sale_price(default, unit.life, unit.max_life)
     game.bots.king_upgrade = bot_upgrade
     game.bots.sends = lambda player, offers: bot_sends(offers, player.mythium, state.kind, state.mercs)
+    if state.economy > 1:
+        game.economy.workers = lambda player, default: default * state.economy
+        game.economy.bounty = lambda dead, killer, default: default * state.economy
+    sell_spells(game)
     if state.kind == "survival":
         game.mercenaries.delivery = lambda player, default: modes.NO_DELIVERY
-    for lane in state.lanes:
-        game.lanes[lane].build_areas(areas_of(game, lane))
+    for lane in state.extra:
+        game.lanes[lane].idle()
+    for lane in sorted(state.lanes + list(state.extra)):
+        state.areas[lane] = areas_of(game, lane)
+        game.lanes[lane].build_areas(state.areas[lane])
+
+
+def sell_spells(game):
+    game.unit_spell("health", fill_health, title="Full health", text="Restores all health of the selected fighter.",
+                    image="icons/Stimpack.png", gold=HEALTH_GOLD, ready=lambda player, unit: unit.life < unit.max_life)
+    game.unit_spell("mana", fill_mana, title="Full mana", text="Restores all mana of the selected fighter.",
+                    image="icons/Booster.png", gold=MANA_GOLD, ready=lambda player, unit: unit.mana < unit.max_mana)
+
+
+def fill_health(player, unit):
+    unit.life = unit.max_life
+
+
+def fill_mana(player, unit):
+    unit.mana = unit.max_mana
 
 
 def areas_of(game, lane):
-    """A lane's build areas: the lane itself, then the corridor (2v2) or middle (4v4) of its pair.
-    The pair's first seated lane holds the shared area, open to its partner."""
-    own = [modes.Area(game.region(f"Lane{lane}"))]
-    partner = partner_of(lane)
-    if partner in state.lanes and partner < lane:
-        return own
+    """A lane's build areas: the lane itself, then the corridor (2v2) or middle (4v4) of its pair,
+    held by the pair's first lane in play. Each is open to the players who defend it, or to their
+    whole side with `build_anywhere`."""
+    first = min(lane, partner_of(lane))
+    owners = {each: state.extra.get(each, each) for each in (first, first + 1)
+              if each in state.lanes or each in state.extra}
+    areas = [modes.Area(game.region(f"Lane{lane}"), shared_with=open_to(lane, [owners[lane]]))]
+    if lane != min(owners):
+        return areas
     if state.map == "2v2":
-        side = "L" if side_of(lane) == "west" else "R"
-        king, gate = game.region(side + "King"), game.region(side + "BelowGate")
-        shared = corridor_area((king.left, king.bottom, king.right, king.top), (gate.left, gate.bottom, gate.right, gate.top))
+        shared = corridor_area(game.region(("L" if side_of(lane) == "west" else "R") + "CorridorTop"))
     else:
-        first = min(lane, partner)
         shared = game.region(f"Mid{first}{first + 1}")
-    return own + [modes.Area(shared, shared_with=(partner,))]
+    state.pairs[first] = modes.Area(shared, shared_with=open_to(lane, owners.values()))
+    return areas + [state.pairs[first]]
+
+
+def open_to(lane, players):
+    """The players an area of `lane` is open to, besides the lane's own."""
+    if state.anywhere:
+        players = [each for each in state.lanes if side_of(each) == side_of(lane)]
+    return tuple(sorted(set(players) - {lane}))
+
+
+def bot_areas(lane):
+    """Most of a bot's value in its lane, the rest in the corridor or middle its pair shares. A bot
+    counts its lane's areas first, then those the other lanes share with it."""
+    open_areas = state.areas[lane] + [area for other in sorted(state.areas) if other != lane
+                                      for area in state.areas[other] if lane in area.shared_with]
+    return [(0, 0.75), (open_areas.index(state.pairs[min(lane, partner_of(lane))]), 0.25)]
 
 
 @modes.on("game.started")
@@ -82,38 +138,51 @@ def started(ev):
             gate.life = state.barrier_start
     for lane in state.lanes:
         if game.lanes[lane].kind == "bot":
-            # Most of the value in the lane, the rest in the shared corridor or middle.
-            game.bot(lane).areas = [(0, 0.75), (1, 0.25)]
+            game.bot(lane).areas = bot_areas(lane)
+        game.tell(lane, "started", None)
+    for lane in set(state.extra.values()):
+        supply_lanes(game.player(lane), state.lanes_of(lane))
     tell_bars(game)
     game.every(1000, lambda: second(game))
 
 
+def supply_lanes(player, lanes):
+    """A player of several lanes starts with as much for each of them. What the waves pay then
+    follows, since each lane has its own."""
+    player.gold *= lanes
+    player.mythium *= lanes
+    player.income *= lanes
+    player.workers *= lanes
+    player.supply_cap *= lanes
+
+
 @modes.on("wave.started")
-def first_wave(ev):
+def wave_started(ev):
     if state.started_at is None:
         state.started_at = ev.game.tick
+    for lane in state.lanes:
+        ev.game.tell(lane, "wave", ev.wave)
 
 
 @modes.on("fighter.placed")
 def cool_down(ev):
-    unit = ev.game.unit(ev.unit)
-    state.fighters[ev.unit] = ev.player
-    ms = cooldown_ms(state.cooldown, unit.tier if unit is not None else 1)
+    state.fighters[ev.unit.id] = ev.player
+    ms = cooldown_ms(state.cooldown, ev.unit.tier, state.lanes_of(ev.player))
     if ms > 0:
         ev.game.player(ev.player).cooldown(ev.type, ms)
 
 
 @modes.on("fighter.upgraded")
 def upgraded(ev):
-    state.fighters[ev.unit] = ev.player
+    state.fighters[ev.unit.id] = ev.player
 
 
 @modes.on("unit.died")
 def died(ev):
-    slot = state.fighters.pop(ev.unit, None)
+    slot = state.fighters.pop(ev.unit.id, None)
     if slot is not None:
         release_lines(ev.game, slot)
-    state.helpers.pop(ev.unit, None)
+    state.helpers.pop(ev.unit.id, None)
 
 
 def release_lines(game, slot):
@@ -122,7 +191,14 @@ def release_lines(game, slot):
     cooling = player.cooldowns if player is not None else {}
     if not cooling:
         return
-    on_field = {u.line for u in game.units(owner=slot) if u.is_fighter}
+    on_field = set()
+    # By id: a fighter just placed is known by its id before game.units lists it.
+    for unit_id in [unit_id for unit_id, owner in state.fighters.items() if owner == slot]:
+        unit = game.unit(unit_id)
+        if unit is not None and unit.is_fighter and unit.owner == slot:
+            on_field.add(unit.line)
+        else:
+            state.fighters.pop(unit_id)
     for line in lines_to_release(cooling, on_field):
         player.clear_cooldown(line)
 
