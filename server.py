@@ -74,8 +74,8 @@ def setup(game):
     sell_spells(game)
     if state.kind == "survival":
         game.mercenaries.delivery = lambda player, default: modes.NO_DELIVERY
-    for lane in state.extra:
-        game.lanes[lane].idle()
+    for lane, player in state.extra.items():
+        game.lanes[lane].idle(held_by=player)
     for lane in sorted(state.lanes + list(state.extra)):
         state.areas[lane] = areas_of(game, lane)
         game.lanes[lane].build_areas(state.areas[lane])

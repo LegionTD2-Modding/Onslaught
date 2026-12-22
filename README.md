@@ -22,7 +22,7 @@ Choose the game before you start:
 The settings window also sets the map (2v2 or 4v4), the time between waves, the cooldown per tier, and the barrier's health and growth per king upgrade. Three more settings apply to every player in the game:
 
 - **Economy**: from x1 to x4. At x3, each worker you buy counts as three, and each kill pays three times its gold. It applies to bots too.
-- **Lanes per player**: each player defends up to 2 lanes on the 2v2 map and up to 4 on the 4v4 map, while their side has enough lanes for everyone. Starting gold, mythium, income, workers and supply are multiplied by the number of lanes, and cooldowns are divided by it. Bots always defend one lane.
+- **Lanes per player**: each player defends up to 2 lanes on the 2v2 map and up to 4 on the 4v4 map, while their side has enough lanes for everyone. Starting gold, mythium, income, workers and supply are multiplied by the number of lanes, and cooldowns are divided by it. To play alone on the whole 2v2 side, set it to 2: both lanes are yours, with no bot beside you. Bots always defend one lane.
 - **Build on your whole side**: players can place fighters in every lane, corridor and middle of their side, to help their teammates.
 
 To play, select **Onslaught** from the Solo & Co-op cards on the **ProLeak modes** screen.
