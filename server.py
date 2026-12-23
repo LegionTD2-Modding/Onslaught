@@ -83,6 +83,7 @@ def setup(game):
         game.gates.enabled = False
     if state.kind == "survival":
         game.mercenaries.delivery = lambda player, default: modes.NO_DELIVERY
+        game.notices.versus = lambda: False
     for lane, player in state.extra.items():
         game.lanes[lane].idle(held_by=player)
     for lane in sorted(state.lanes + list(state.extra)):
