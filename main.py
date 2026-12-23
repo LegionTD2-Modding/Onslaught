@@ -1,5 +1,5 @@
 """Onslaught: a mode on ProLeak's local server where a wave spawns on a clock, with no build or
-fight phase. Fighters are placed at any time and never come back, each line under a cooldown while
+fight phase. Fighters are placed at any time and never come back, each type under a cooldown while
 it stands on the field. Each player builds in their lane and in the corridor (2v2) or middle (4v4)
 shared with their partner. On the 2v2 map a barrier holds each corridor, and king upgrades
 strengthen it.
@@ -15,7 +15,7 @@ from .rules import OPTIONS, map_name, seat_lanes
 __all__ = ["client", "server"]
 
 TOOLTIP = ("A wave spawns every few seconds and income comes with it. Place fighters at any time: each "
-           "unit line cools down while it stands on the field, longer for higher tiers. Fighters hold "
+           "unit cools down while it stands on the field, longer for higher tiers. Fighters hold "
            "their own ground and walk back when it is clear. On the 2v2 map, the waves must break a "
            "barrier to reach the corridor, and each king upgrade strengthens it.")
 

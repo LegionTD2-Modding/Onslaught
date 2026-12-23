@@ -16,12 +16,16 @@ OPTIONS = (
                               "gold. It applies to every player and bot."}),
     ("wave_seconds", 30, {"group": "Pace", "min": 5, "max": 300, "step": 5, "unit": "s", "label": "Time between waves"}),
     ("cooldown_seconds", 10, {"min": 0, "max": 120, "unit": "s", "label": "Unit cooldown", "subtitle": "Per tier of the unit placed",
-                              "help": "After you place a unit, its line cools down before you can place it again. "
-                                      "The cooldown ends early when none of the line is left on the field."}),
+                              "help": "After you place a unit, it cools down before you can place it again. After "
+                                      "you upgrade one, only that upgrade cools down. A cooldown ends early when "
+                                      "none of that unit is left on the field."}),
     ("lanes_each", 1, {"group": "Lanes", "min": 1, "max": 4, "max_if": {"map": {"2v2": 2}}, "label": "Lanes per player",
                        "help": "Each player defends this many lanes, while their side has enough lanes for "
                                "everyone. Starting gold, income, workers, mythium and supply are multiplied by "
-                               "the number of lanes, and cooldowns are divided by it."}),
+                               "the number of lanes."}),
+    ("lanes_cooldown", True, {"label": "Shorter cooldowns with several lanes",
+                              "help": "Divides a player's cooldowns by the number of lanes they defend: half with 2 "
+                                      "lanes, a quarter with 4."}),
     ("build_anywhere", False, {"label": "Build on your whole side",
                                "help": "Players can place fighters in every lane of their side, and in every "
                                        "corridor or middle."}),
@@ -31,6 +35,8 @@ OPTIONS = (
                            "subtitle": "Share of the starting health", "active_if": {"map": "2v2"}}),
 )
 
+# What a change of legion costs, in gold.
+LEGION_GOLD = 50
 # What each unit spell costs, in gold.
 HEALTH_GOLD = 50
 MANA_GOLD = 25
@@ -130,14 +136,14 @@ def corridor_area(corridor_top):
 
 
 def cooldown_ms(base_seconds, tier, lanes=1):
-    """A line's cooldown: the base cooldown times the tier of the fighter placed, divided by the
-    lanes its player defends."""
+    """A unit's cooldown: the base cooldown times the tier of the fighter placed or upgraded, divided
+    by `lanes`."""
     return int(base_seconds * tier * 1000 / lanes)
 
 
-def lines_to_release(cooling, on_field):
-    """The cooling lines (base type to milliseconds left) with no fighter left on the field."""
-    return {line for line in cooling if line not in on_field}
+def types_to_release(cooling, on_field):
+    """The cooling unit types (each with its milliseconds left) with no fighter left on the field."""
+    return {kind for kind in cooling if kind not in on_field}
 
 
 def sale_price(value, life, max_life):

@@ -1,11 +1,11 @@
 """Server scope: the local server runs the mode. Waves come on a clock, fighters hold their own
-ground, unit lines cool down while they stand on the field, the barriers follow the king upgrades,
+ground, each unit type cools down while it stands on the field, the barriers follow the king upgrades,
 and the kings' regen heals the fighters and barriers whose ground is clear of attackers."""
 from proleak import modes
 
-from .rules import (HEALTH_GOLD, MANA_GOLD, SIDES, barrier_after_upgrade, barrier_bar, bot_king_upgrade, bot_sends, cooldown_ms,
-                    corridor_area, extra_lanes, heal, held_text, lines_to_release, partner_of, sale_price,
-                    side_lanes, side_of)
+from .rules import (HEALTH_GOLD, LEGION_GOLD, MANA_GOLD, SIDES, barrier_after_upgrade, barrier_bar, bot_king_upgrade, bot_sends,
+                    cooldown_ms, corridor_area, extra_lanes, heal, held_text, partner_of, sale_price,
+                    side_lanes, side_of, types_to_release)
 
 PLAYERS = ("human", "open")
 SEATED = PLAYERS + ("bot",)
@@ -20,6 +20,7 @@ class State:
         self.kind = options["game"]
         self.map = options["map"]
         self.cooldown = options["cooldown_seconds"]
+        self.lanes_cooldown = options["lanes_cooldown"]
         self.barrier_start = options["barrier_life"]
         self.upgrade_share = options["upgrade_share"]
         self.economy = int(options["economy"])
@@ -39,7 +40,7 @@ class State:
         # The area each pair of lanes shares, by the pair's first lane.
         self.pairs = {}
         self.barriers = self.sides if self.map == "2v2" else ()
-        # The placed fighters' ids and their owners, to free a line when its last fighter is gone.
+        # The placed fighters' ids and their owners, to end a type's cooldown when its last fighter is gone.
         self.fighters = {}
         # Each bot's king upgrades bought, to take Regen and Attack in turn.
         self.bought = {}
@@ -64,6 +65,7 @@ def setup(game):
     state = State(game)
     game.waves.interval = game.options["wave_seconds"] * 1000
     game.combat.zones = True
+    game.legion_change = LEGION_GOLD
     game.notices.clears = lambda lane: False
     game.building.sell_value = lambda player, unit, default: sale_price(default, unit.life, unit.max_life)
     game.bots.king_upgrade = bot_upgrade
@@ -176,28 +178,28 @@ def wave_started(ev):
 
 
 @modes.on("fighter.placed")
-def cool_down(ev):
-    state.fighters[ev.unit.id] = ev.player
-    ms = cooldown_ms(state.cooldown, ev.unit.tier, state.lanes_of(ev.player))
-    if ms > 0:
-        ev.game.player(ev.player).cooldown(ev.type, ms)
-
-
 @modes.on("fighter.upgraded")
-def upgraded(ev):
+def cool_down(ev):
+    """The type placed or upgraded into cools down on its own. An upgrade may leave none of the type
+    it came from on the field."""
     state.fighters[ev.unit.id] = ev.player
+    lanes = state.lanes_of(ev.player) if state.lanes_cooldown else 1
+    ms = cooldown_ms(state.cooldown, ev.unit.tier, lanes)
+    if ms > 0:
+        ev.game.player(ev.player).cooldown(ev.type, ms, line=False)
+    release_types(ev.game, ev.player)
 
 
 @modes.on("unit.died")
 def died(ev):
     slot = state.fighters.pop(ev.unit.id, None)
     if slot is not None:
-        release_lines(ev.game, slot)
+        release_types(ev.game, slot)
     state.helpers.pop(ev.unit.id, None)
 
 
-def release_lines(game, slot):
-    """A line with no fighter left on the field places freely again."""
+def release_types(game, slot):
+    """A type with no fighter left on the field places freely again."""
     player = game.player(slot)
     cooling = player.cooldowns if player is not None else {}
     if not cooling:
@@ -207,11 +209,11 @@ def release_lines(game, slot):
     for unit_id in [unit_id for unit_id, owner in state.fighters.items() if owner == slot]:
         unit = game.unit(unit_id)
         if unit is not None and unit.is_fighter and unit.owner == slot:
-            on_field.add(unit.line)
+            on_field.add(unit.type)
         else:
             state.fighters.pop(unit_id)
-    for line in lines_to_release(cooling, on_field):
-        player.clear_cooldown(line)
+    for kind in types_to_release(cooling, on_field):
+        player.clear_cooldown(kind, line=False)
 
 
 @modes.on("king.upgraded")
@@ -279,7 +281,7 @@ def bot_upgrade(player, offers):
 
 
 def second(game):
-    """Each second: regen on clear ground, lines with nothing left on the field, the fighting
+    """Each second: regen on clear ground, cooldowns of types with nothing left on the field, the fighting
     mercenaries back to their lane once it is clear, and the barriers' bars."""
     regen = {side: game.king(side).regen for side in state.sides}
     for unit in game.units():
@@ -295,7 +297,7 @@ def second(game):
                 and not gate.attackers and game.enemies_in(f"corridor:{side}", side) == 0:
             gate.life = gate.life + heal(gate.life, gate.max_life, rate[0], rate[1], 1)
     for lane in state.lanes:
-        release_lines(game, lane)
+        release_types(game, lane)
     for unit_id, (lane, was_at) in list(state.helpers.items()):
         unit = game.unit(unit_id)
         if unit is None:
