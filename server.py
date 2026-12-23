@@ -1,9 +1,11 @@
 """Server scope: the local server runs the mode. Waves come on a clock, fighters hold their own
-ground, each unit type cools down while it stands on the field, the barriers follow the king upgrades,
-and the kings' regen heals the fighters and barriers whose ground is clear of attackers."""
+ground, and from the first wave on each unit type cools down while it stands on the field. Every wave
+wears the barriers down at the same rate, king upgrades strengthen them, and the kings' regen heals the
+fighters and barriers whose ground is clear of attackers."""
 from proleak import modes
 
-from .rules import (HEALTH_GOLD, LEGION_GOLD, MANA_GOLD, SIDES, barrier_after_upgrade, barrier_bar, bot_king_upgrade, bot_sends,
+from .rules import (HEALTH_GOLD, LEGION_GOLD, MANA_GOLD, SIDES, barrier_after_upgrade, barrier_bar,
+                    barrier_damage_share, barrier_health, bot_king_upgrade, bot_sends,
                     cooldown_ms, corridor_area, extra_lanes, heal, held_text, partner_of, sale_price,
                     side_lanes, side_of, types_to_release)
 
@@ -21,7 +23,7 @@ class State:
         self.map = options["map"]
         self.cooldown = options["cooldown_seconds"]
         self.lanes_cooldown = options["lanes_cooldown"]
-        self.barrier_start = options["barrier_life"]
+        self.barrier_seconds = options["barrier_seconds"]
         self.upgrade_share = options["upgrade_share"]
         self.economy = int(options["economy"])
         self.mercs = options["survival_mercs"]
@@ -39,7 +41,8 @@ class State:
         self.areas = {}
         # The area each pair of lanes shares, by the pair's first lane.
         self.pairs = {}
-        self.barriers = self.sides if self.map == "2v2" else ()
+        self.barriers = self.sides if self.map == "2v2" and self.barrier_seconds > 0 else ()
+        self.barrier_start = barrier_health(game.waves.dps(1), self.barrier_seconds)
         # The placed fighters' ids and their owners, to end a type's cooldown when its last fighter is gone.
         self.fighters = {}
         # Each bot's king upgrades bought, to take Regen and Attack in turn.
@@ -74,6 +77,10 @@ def setup(game):
         game.economy.workers = lambda player, default: default * state.economy
         game.economy.bounty = lambda dead, killer, default: default * state.economy
     sell_spells(game)
+    if state.barriers:
+        game.gates.damage_share = lambda wave: barrier_damage_share(game.waves.dps(1), game.waves.dps(wave))
+    elif state.map == "2v2":
+        game.gates.enabled = False
     if state.kind == "survival":
         game.mercenaries.delivery = lambda player, default: modes.NO_DELIVERY
     for lane, player in state.extra.items():
@@ -136,6 +143,7 @@ def started(ev):
     game = ev.game
     for side in state.barriers:
         gate = game.gate(side)
+        gate.armor = "immaterial"
         if gate.is_open:
             gate.close(state.barrier_start)
         else:
@@ -170,6 +178,7 @@ def supply_lanes(player, lanes):
 def wave_started(ev):
     if state.started_at is None:
         state.started_at = ev.game.tick
+        cool_down_placed(ev.game)
     state.wave = ev.wave
     for lane in state.lanes:
         # Again for a player who joined the game late.
@@ -181,13 +190,26 @@ def wave_started(ev):
 @modes.on("fighter.upgraded")
 def cool_down(ev):
     """The type placed or upgraded into cools down on its own. An upgrade may leave none of the type
-    it came from on the field."""
+    it came from on the field. Nothing cools down before the first wave."""
     state.fighters[ev.unit.id] = ev.player
-    lanes = state.lanes_of(ev.player) if state.lanes_cooldown else 1
-    ms = cooldown_ms(state.cooldown, ev.unit.tier, lanes)
-    if ms > 0:
-        ev.game.player(ev.player).cooldown(ev.type, ms, line=False)
+    if state.started_at is None:
+        return
+    start_cooldown(ev.game, ev.player, ev.type, ev.unit.tier)
     release_types(ev.game, ev.player)
+
+
+def start_cooldown(game, slot, kind, tier):
+    lanes = state.lanes_of(slot) if state.lanes_cooldown else 1
+    ms = cooldown_ms(state.cooldown, tier, lanes)
+    if ms > 0:
+        game.player(slot).cooldown(kind, ms, line=False)
+
+
+def cool_down_placed(game):
+    """The first wave starts one cooldown for each type its players have on the field."""
+    for slot in sorted(set(state.fighters.values())):
+        for kind, tier in {unit.type: unit.tier for unit in fighters_of(game, slot)}.items():
+            start_cooldown(game, slot, kind, tier)
 
 
 @modes.on("unit.died")
@@ -204,16 +226,21 @@ def release_types(game, slot):
     cooling = player.cooldowns if player is not None else {}
     if not cooling:
         return
-    on_field = set()
-    # By id: a fighter just placed is known by its id before game.units lists it.
+    for kind in types_to_release(cooling, {unit.type for unit in fighters_of(game, slot)}):
+        player.clear_cooldown(kind, line=False)
+
+
+def fighters_of(game, slot):
+    """A player's placed fighters still on the field. They are found by id: a fighter just placed is
+    known by its id before game.units lists it."""
+    on_field = []
     for unit_id in [unit_id for unit_id, owner in state.fighters.items() if owner == slot]:
         unit = game.unit(unit_id)
         if unit is not None and unit.is_fighter and unit.owner == slot:
-            on_field.add(unit.type)
+            on_field.append(unit)
         else:
             state.fighters.pop(unit_id)
-    for kind in types_to_release(cooling, on_field):
-        player.clear_cooldown(kind, line=False)
+    return on_field
 
 
 @modes.on("king.upgraded")

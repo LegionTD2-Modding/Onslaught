@@ -29,8 +29,12 @@ OPTIONS = (
     ("build_anywhere", False, {"label": "Build on your whole side",
                                "help": "Players can place fighters in every lane of their side, and in every "
                                        "corridor or middle."}),
-    ("barrier_life", 500, {"group": "Barrier", "min": 1, "max": 100000, "step": 50, "label": "Starting health",
-                           "active_if": {"map": "2v2"}}),
+    ("barrier_seconds", 10, {"group": "Barrier", "min": 0, "max": 300, "unit": "s", "label": "Barrier time",
+                             "subtitle": "How long it holds one lane's wave",
+                             "help": "How long a new barrier holds when every attacker of one lane reaches it. It is "
+                                     "the same for every wave, and half as long when two lanes attack it at "
+                                     "once. 0 removes the barriers.",
+                             "active_if": {"map": "2v2"}}),
     ("upgrade_share", 20, {"min": 0, "max": 100, "step": 5, "unit": "%", "label": "Health per king upgrade",
                            "subtitle": "Share of the starting health", "active_if": {"map": "2v2"}}),
 )
@@ -151,6 +155,18 @@ def sale_price(value, life, max_life):
     if max_life <= 0:
         return 0
     return math.floor(value * max(0.0, min(life, max_life)) / max_life)
+
+
+def barrier_health(dps, seconds):
+    """A barrier's starting health: what one lane's first wave, `dps` a second, deals to it in
+    `seconds`."""
+    return dps * seconds
+
+
+def barrier_damage_share(first_dps, dps):
+    """The share of their damage a wave's units deal to a barrier, so that every wave deals the
+    first one's."""
+    return first_dps / dps if dps > 0 else 1.0
 
 
 def barrier_after_upgrade(life, max_life, start, share_pct, is_open):
