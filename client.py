@@ -1,7 +1,8 @@
 """Client scope: the announcements, the hidden HUD parts, the barriers under the kings' health bars,
 the orders for the mercenaries that fight for the player, and the wave reached and time held in place
 of Victory and Defeat."""
-from proleak import game, keys, modes, timers, ui, world
+from proleak import game, modes, timers, ui, world
+from proleak import input as keys
 
 AIM_SECONDS = 0.1
 # A mercenary's line on the ground: to the attacker it chose itself, the one it was ordered to attack,
