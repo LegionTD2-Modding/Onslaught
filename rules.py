@@ -41,6 +41,11 @@ OPTIONS = (
 
 # What a change of legion costs, in gold.
 LEGION_GOLD = 50
+# The share of the gold spent on a fighter that a sale pays, for one never hurt.
+SELL_SHARE = 0.75
+SELL_TEXT = ("Sells the selected fighters. Each pays 75% of all the gold spent on it, multiplied by the lowest "
+             "health it has ever had. A fighter that once dropped to 10% health sells for 10% of that price, "
+             "even after it heals.")
 # What each unit spell costs, in gold.
 HEALTH_GOLD = 50
 MANA_GOLD = 25
@@ -150,11 +155,24 @@ def types_to_release(cooling, on_field):
     return {kind for kind in cooling if kind not in on_field}
 
 
-def sale_price(value, life, max_life):
-    """What a sale pays: the fighter's value times its share of health left."""
-    if max_life <= 0:
-        return 0
-    return math.floor(value * max(0.0, min(life, max_life)) / max_life)
+def sale_price(value, lowest_share):
+    """What a sale pays: SELL_SHARE of the gold spent on the fighter, times the lowest share of its
+    health it ever had."""
+    # The share comes as a float: 40 gold at 0.1 is 3, never 2.99.
+    return math.floor(value * SELL_SHARE * max(0.0, min(lowest_share, 1.0)) + 0.001)
+
+
+def order_of(sent):
+    """A player's order for mercenaries as (unit ids, order), the order ("move", x, z) or
+    ("attack", unit id), or None for a message that is not one."""
+    try:
+        units = [int(unit) for unit in sent["units"]]
+        if "target" in sent:
+            return units, ("attack", int(sent["target"]))
+        x, z = float(sent["x"]), float(sent["z"])
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
+    return (units, ("move", x, z)) if math.isfinite(x) and math.isfinite(z) else None
 
 
 def barrier_health(dps, seconds):

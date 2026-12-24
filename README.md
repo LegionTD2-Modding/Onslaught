@@ -4,7 +4,8 @@ Defend your king against waves on a timer in this game mode for [ProLeak](https:
 
 A wave spawns every few seconds, whatever is still alive, and your income is paid with it. There is no build phase: place fighters at any time, as long as you have the gold.
 
-- Fighters fight from where you place them and never come back once they die. Selling a fighter pays its value times its share of health left.
+- Fighters fight from where you place them and never come back once they die. 
+- You can sell fighters at any time, one or several at once. Each sale pays 75% of all the gold spent on the fighter (upgrades included), multiplied by the lowest health it has ever had. A fighter that once dropped to 10% health sells for 10% of that price, even after it heals. The Sell tooltip shows the exact price. You cannot sell mercenaries.
 - Each unit cools down after you place it: 10 seconds per tier by default, so you wait 60 seconds before placing the same tier 6 fighter again. Upgrades have their own cooldown of the same length: after an upgrade, you can place the base unit again, but you must wait before upgrading another fighter the same way. The bottom bar grays out cooling buttons and shows the seconds left in a ring. A cooldown ends early when none of that unit is left on the field.
 - Units have no cooldown before the first wave, so you can place as many of the same unit as you can afford. When the first wave starts, each unit you have on the field cools down once, however many of it you placed.
 - The **Change legion** button replaces Reroll on the bottom bar. It opens the legion menu while the waves continue. The change costs 50 gold, paid when you pick another legion. Your fighters stay on the field, and the cooldowns of units that leave your build bar end. Picking your current legion again is free and changes nothing.
@@ -21,7 +22,7 @@ A wave spawns every few seconds, whatever is still alive, and your income is pai
 Choose the game before you start:
 
 - **Versus**: the last king standing wins. Play against bots, or invite friends to your ProLeak lobby to replace them.
-- **Survival**: your side holds out alone. The end screen shows the wave you reached and how long you held instead of Victory or Defeat. Your mercenaries either attack your own lane, or leave your king and fight the waves for you. Mercenaries that fight for you walk through your barrier.
+- **Survival**: your side holds out alone. The end screen shows the wave you reached and how long you held instead of Victory or Defeat. Your mercenaries either attack your own lane, or leave your king and fight the waves for you. Mercenaries that fight for you walk through your barrier, and you can control them: select them, then right-click an attacker to attack it (red line) or the ground to move there (green line). Once the attacker is dead or the spot is reached, they pick their own targets again (yellow line). They then guard the last spot you sent them to.
 
 The settings window also sets the map (2v2 or 4v4), the time between waves, the cooldown per tier, the barrier time (0 removes the barriers), and the barrier's growth per king upgrade. Four more settings apply to every player in the game:
 

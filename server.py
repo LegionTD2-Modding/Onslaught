@@ -4,10 +4,10 @@ wears the barriers down at the same rate, king upgrades strengthen them, and the
 fighters and barriers whose ground is clear of attackers."""
 from proleak import modes
 
-from .rules import (HEALTH_GOLD, LEGION_GOLD, MANA_GOLD, SIDES, barrier_after_upgrade, barrier_bar,
+from .rules import (HEALTH_GOLD, LEGION_GOLD, MANA_GOLD, SELL_TEXT, SIDES, barrier_after_upgrade, barrier_bar,
                     barrier_damage_share, barrier_health, bot_king_upgrade, bot_sends,
-                    cooldown_ms, corridor_area, extra_lanes, heal, held_text, partner_of, sale_price,
-                    side_lanes, side_of, types_to_release)
+                    cooldown_ms, corridor_area, extra_lanes, heal, held_text, order_of, partner_of,
+                    sale_price, side_lanes, side_of, types_to_release)
 
 PLAYERS = ("human", "open")
 SEATED = PLAYERS + ("bot",)
@@ -50,6 +50,9 @@ class State:
         # The mercenaries that fight for their hirer in Survival, by id: the hirer's lane and where
         # the unit stood a second ago.
         self.helpers = {}
+        # Where the player last sent each of them (it returns there), and the order each follows now.
+        self.posts = {}
+        self.orders = {}
         self.bars = {}
         self.started_at = None
         # The last wave spawned.
@@ -70,7 +73,8 @@ def setup(game):
     game.combat.zones = True
     game.legion_change = LEGION_GOLD
     game.notices.clears = lambda lane: False
-    game.building.sell_value = lambda player, unit, default: sale_price(default, unit.life, unit.max_life)
+    game.building.sell_value = lambda player, unit, default: sale_price(unit.value, unit.lowest_life_share)
+    game.building.sell_text = SELL_TEXT
     game.bots.king_upgrade = bot_upgrade
     game.bots.sends = lambda player, offers: bot_sends(offers, player.mythium, state.kind, state.mercs)
     if state.economy > 1:
@@ -185,6 +189,8 @@ def wave_started(ev):
         # Again for a player who joined the game late.
         ev.game.tell(lane, "hide", hidden_parts())
         ev.game.tell(lane, "wave", ev.wave)
+        if state.helpers:
+            tell_mercs(ev.game, lane)
 
 
 @modes.on("fighter.placed")
@@ -218,7 +224,7 @@ def died(ev):
     slot = state.fighters.pop(ev.unit.id, None)
     if slot is not None:
         release_types(ev.game, slot)
-    state.helpers.pop(ev.unit.id, None)
+    drop_helper(ev.game, ev.unit.id)
 
 
 def release_types(game, slot):
@@ -283,11 +289,62 @@ def hired(ev):
     unit = game.spawn(ev.type, ev.player, king.centre[0], king.top)
     state.helpers[unit.id] = (ev.player, None)
     unit.order_route(*lane_top(game, ev.player))
+    tell_mercs(game, ev.player)
 
 
 def lane_top(game, lane):
     region = game.region(f"Lane{lane}")
     return region.centre[0], region.top
+
+
+def tell_mercs(game, lane):
+    """The player hears which mercenaries are theirs to order."""
+    game.tell(lane, "mercs", [unit_id for unit_id, (owner, _) in state.helpers.items() if owner == lane])
+
+
+def drop_helper(game, unit_id):
+    state.posts.pop(unit_id, None)
+    state.orders.pop(unit_id, None)
+    helper = state.helpers.pop(unit_id, None)
+    if helper is not None:
+        tell_mercs(game, helper[0])
+
+
+@modes.heard("order")
+def ordered(ev):
+    """A player sends the mercenaries they selected to a point, or at an attacker. Only the ones
+    fighting for that player obey."""
+    parsed = order_of(ev.data)
+    if parsed is None:
+        return
+    unit_ids, order = parsed
+    lane = ev.sender.slot
+    target = ev.game.unit(order[1]) if order[0] == "attack" else None
+    for unit_id in unit_ids:
+        unit = ev.game.unit(unit_id) if state.helpers.get(unit_id, (None,))[0] == lane else None
+        if unit is None:
+            continue
+        if order[0] == "move":
+            unit.order_move(order[1], order[2], release=True, avoid_walls=True)
+        elif target is not None and unit.is_enemy_of(target):
+            unit.order_attack(target, release=True, avoid_walls=True)
+        else:
+            continue
+        state.orders[unit_id] = order
+        ev.game.tell(lane, "aim", {"unit": unit_id, "order": list(order)})
+
+
+@modes.on("unit.order_done")
+def order_done(ev):
+    """The mercenary picks its own targets again: around the point it was sent to, or on its way back
+    to its post once the attacker it was sent at is dead."""
+    order = state.orders.pop(ev.unit.id, None)
+    if order is None:
+        return
+    if order[0] == "move":
+        # Where it stands: a point inside a wall leaves it beside the wall.
+        state.posts[ev.unit.id] = (ev.unit.x, ev.unit.z)
+    ev.game.tell(state.helpers[ev.unit.id][0], "aim", {"unit": ev.unit.id, "order": None})
 
 
 @modes.on("game.ended")
@@ -310,7 +367,7 @@ def bot_upgrade(player, offers):
 
 def second(game):
     """Each second: regen on clear ground, cooldowns of types with nothing left on the field, the fighting
-    mercenaries back to their lane once it is clear, and the barriers' bars."""
+    mercenaries back to their post once it is clear, and the barriers' bars."""
     regen = {side: game.king(side).regen for side in state.sides}
     for unit in game.units():
         if not unit.is_fighter or unit.home is None or unit.life >= unit.max_life:
@@ -329,14 +386,19 @@ def second(game):
     for unit_id, (lane, was_at) in list(state.helpers.items()):
         unit = game.unit(unit_id)
         if unit is None:
-            state.helpers.pop(unit_id)
+            drop_helper(game, unit_id)
             continue
         state.helpers[unit_id] = (lane, (unit.x, unit.z))
-        # Standing still with no attacker to fight, away from its lane's top: it walks back there.
-        x, z = lane_top(game, lane)
-        if was_at == (unit.x, unit.z) and abs(unit.x - x) + abs(unit.z - z) > 2 \
+        # Standing still with no attacker to fight, away from its post (its lane's top, or where its
+        # player last sent it): it walks back there.
+        post = state.posts.get(unit_id)
+        x, z = post or lane_top(game, lane)
+        if unit_id not in state.orders and was_at == (unit.x, unit.z) and abs(unit.x - x) + abs(unit.z - z) > 2 \
                 and (unit.ai_choice is None or unit.ai_choice["target"] is None):
-            unit.order_route(x, z)
+            if post is None:
+                unit.order_route(x, z)
+            else:
+                unit.order_move(x, z, avoid_walls=True)
     tell_bars(game)
 
 

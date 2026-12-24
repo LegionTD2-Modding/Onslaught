@@ -1,9 +1,9 @@
 id: kidev.onslaught
 name: Onslaught
-version: 1.4.0
+version: 1.5.0
 author: kidev
 description: A local mode with a wave on a clock and no build phase. Place fighters at any time, under unit cooldowns, and hold your lanes, corridor and barrier.
-proleak: ">=0.8.1"
+proleak: ">=0.8.2"
 entry: main.py
 icon: icon.png
 card: card.png
