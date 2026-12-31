@@ -18,9 +18,11 @@ aims = {}
 targets = {}
 lines = {}
 previews = {}
-# Whether right clicks ping nothing, and whether the left button's last press aimed an order, given as it
-# is released.
-clicks = {"ours": False, "order": False}
+# Whether right clicks ping nothing, whether the left button's last press aimed an order, given as it is
+# released, and whether the aim goes on after it.
+clicks = {"ours": False, "order": False, "keep": False}
+# Whether the next left click orders the selected mercenaries, and those last seen selected.
+aim = {"on": False, "selected": set()}
 
 
 @modes.told("hide")
@@ -74,19 +76,31 @@ def target_told(ev):
 # The order is given as the button comes up, since a drag draws the game's selection box.
 @keys.click(button=0, pre=True)
 def press(ev):
-    """A click that gives an order keeps the selection. The game has every other one: a click on
-    a mercenary selects it, and Shift, Ctrl and Alt clicks do what they always do."""
-    clicks["order"] = not (ev.shift or ev.ctrl or ev.alt) and bool(selected_mercs()) and aimed_order() is not None
+    """A click that gives an order keeps the selection, and with Shift the aim too. The game has every
+    other one. Those that select aim the next order."""
+    chosen = selected_mercs()
+    clicks["order"] = not (ev.ctrl or ev.alt) and still_aiming(chosen) and aimed_order() is not None
+    clicks["keep"] = ev.shift
     if clicks["order"]:
         ev.cancel()
+        return
+    mouse = camera.mouse()
+    # Shift adds to the selection, whose order goes on.
+    if not (ev.shift or ev.alt or mouse["over_hud"] or mouse["aiming"]):
+        aim["on"] = True
 
 
 @keys.click(button=1, pre=True)
 def cancel(ev):
-    """The selected mercenaries are let go: no order is aimed any more, and those given stay."""
+    """The first right click stops aiming, and the next lets the selected mercenaries go. The orders
+    given stay."""
     mouse = camera.mouse()
-    chosen = [] if mouse["over_hud"] or mouse["aiming"] else selected_mercs()
-    if chosen:
+    if mouse["over_hud"] or mouse["aiming"]:
+        return
+    chosen = selected_mercs()
+    if still_aiming(chosen):
+        aim["on"] = False
+    elif chosen:
         world.deselect(*chosen)
 
 
@@ -94,14 +108,23 @@ def cancel(ev):
 def attack(ev):
     chosen = selected_mercs(ev.unit.x, ev.unit.z) if clicks["order"] and can_attack(ev.unit) else []
     if chosen:
-        modes.tell("order", {"units": chosen, "target": ev.unit.id})
+        give(chosen, ("attack", ev.unit.id))
+        order_given()
 
 
 @keys.release(button=0, on="ground")
 def move(ev):
     chosen = selected_mercs(ev.world_x, ev.world_z) if clicks["order"] else []
     if chosen:
-        modes.tell("order", {"units": chosen, "x": ev.world_x, "z": ev.world_z})
+        give(chosen, ("move", ev.world_x, ev.world_z))
+        order_given()
+
+
+def give(units, order):
+    if order[0] == "attack":
+        modes.tell("order", {"units": units, "target": int(order[1])})
+    else:
+        modes.tell("order", {"units": units, "x": float(order[1]), "z": float(order[2])})
 
 
 def can_attack(unit):
@@ -117,9 +140,10 @@ def selected_mercs(x=None, z=None):
 
 @timers.every(AIM_SECONDS)
 def aim_lines():
-    """The path of each selected mercenary. While one is selected, right clicks
-    let it go, and ping nothing."""
+    """The path of each selected mercenary. While one is selected, right clicks ping nothing."""
     chosen = selected_mercs()
+    # A unit that joins its group's order has its line at once.
+    aiming = still_aiming(chosen)
     if bool(chosen) != clicks["ours"]:
         clicks["ours"] = bool(chosen)
         ui.right_click_pings(not chosen)
@@ -140,7 +164,7 @@ def aim_lines():
         if unit not in lines and end is not None:
             lines[unit] = ((kind, end), ui.ground_line(f"aim{unit}", unit, end, color=AIM_COLORS[kind],
                                                avoid_walls=order is not None))
-    preview(chosen)
+    preview(chosen if aiming else [])
 
 
 def preview(chosen):
@@ -155,6 +179,36 @@ def preview(chosen):
         if unit not in previews:
             previews[unit] = (kind, ui.ground_line(f"preview{unit}", unit, "mouse", color=AIM_COLORS[kind],
                                                    opacity=PREVIEW_OPACITY, avoid_walls=True))
+
+
+def still_aiming(chosen):
+    """Whether a left click would order the selected mercenaries. An order or a right click ends it, and
+    it starts again once another one is selected. One added to a group under an order joins it."""
+    added = [unit for unit in chosen if unit not in aim["selected"]]
+    if added and not aim["on"]:
+        aim["on"] = not join(added, {aims.get(unit) for unit in chosen if unit not in added})
+    aim["selected"] = set(chosen)
+    return aim["on"] and bool(chosen)
+
+
+def join(added, orders):
+    """Gives the mercenaries added to a group its order. False without one order they can all follow."""
+    order = orders.pop() if len(orders) == 1 else None
+    if order is None:
+        return False
+    if order[0] == "attack":
+        target = world.unit(int(order[1]))
+        point = (target.x, target.z) if target is not None else None
+    else:
+        point = (float(order[1]), float(order[2]))
+    if point is None or not set(added) <= set(selected_mercs(*point)):
+        return False
+    give(added, order)
+    return True
+
+
+def order_given():
+    aim["on"] = clicks["keep"]
 
 
 def aimed_order():
