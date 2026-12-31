@@ -334,6 +334,14 @@ def ordered(ev):
         ev.game.tell(lane, "aim", {"unit": unit_id, "order": list(order)})
 
 
+@modes.on("unit.targeted")
+def targeted(ev):
+    """The client's line to the target a mercenary chose itself."""
+    helper = state.helpers.get(ev.unit.id)
+    if helper is not None:
+        ev.game.tell(helper[0], "target", {"unit": ev.unit.id, "target": None if ev.target is None else ev.target.id})
+
+
 @modes.on("unit.order_done")
 def order_done(ev):
     """The mercenary picks its own targets again: around the point it was sent to, or on its way back

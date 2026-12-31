@@ -22,7 +22,7 @@ A wave spawns every few seconds, whatever is still alive, and your income is pai
 Choose the game before you start:
 
 - **Versus**: the last king standing wins. Play against bots, or invite friends to your ProLeak lobby to replace them.
-- **Survival**: your side holds out alone. The end screen shows the wave you reached and how long you held instead of Victory or Defeat. Your mercenaries either attack your own lane, or leave your king and fight the waves for you. Mercenaries that fight for you walk through your barrier, and you can control them: select them, then right-click an attacker to attack it (red line) or the ground to move there (green line). Once the attacker is dead or the spot is reached, they pick their own targets again (yellow line). They then guard the last spot you sent them to.
+- **Survival**: your side holds out alone. The end screen shows the wave you reached and how long you held instead of Victory or Defeat. Your mercenaries either attack your own lane, or leave your king and fight the waves for you. Mercenaries that fight for you walk through your barrier, and you can control them: select them, then left-click an attacker to attack it (red line) or the ground to move there (green line). Right-click to deselect them. A faint line shows the path they would take before you click. Once the attacker is dead or the spot is reached, they pick their own targets again (yellow line). They then guard the last spot you sent them to.
 
 The settings window also sets the map (2v2 or 4v4), the time between waves, the cooldown per tier, the barrier time (0 removes the barriers), and the barrier's growth per king upgrade. Four more settings apply to every player in the game:
 
